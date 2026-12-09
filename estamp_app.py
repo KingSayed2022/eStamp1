@@ -2,6 +2,15 @@
 e-Stamp  -  desktop prototype (Tkinter, Python 3.8 for Windows 7 and later).
 Tabs: Stamp_Designer | Stamp_Doc | Sequences | Batch Sequences
 """
+import hashlib
+
+_orig_md5 = hashlib.md5
+
+def _md5_compat(*args, **kwargs):
+    kwargs.pop("usedforsecurity", None)
+    return _orig_md5(*args, **kwargs)
+
+hashlib.md5 = _md5_compat
 import os
 import getpass
 import datetime
