@@ -120,7 +120,7 @@ class SeqFormat(ttk.LabelFrame):
         self.on_change = on_change
         yy = datetime.date.today().strftime("%y")
         self.prefix = tk.StringVar(value="")
-        self.digits = tk.StringVar(value="4")
+        self.digits = tk.StringVar(value="3")
         self.suffix = tk.StringVar(value="/" + yy)
         self.anchor = tk.StringVar(value="top-right")
         self.margin = tk.StringVar(value="10")
@@ -156,7 +156,7 @@ class SeqFormat(ttk.LabelFrame):
     def get(self):
         return {
             "prefix": self.prefix.get(),
-            "digits": max(1, int(to_float(self.digits.get(), 4))),
+            "digits": max(1, int(to_float(self.digits.get(), 3))),
             "suffix": self.suffix.get(),
             "anchor": self.anchor.get(),
             "margin_mm": to_float(self.margin.get(), 10),
@@ -627,7 +627,7 @@ class SeqTab(ttk.Frame):
 
 
 # --------------------------------------------------------------------------
-# Tab 4: Batch Sequences
+# Tab 4: Batch Sequences  (each PDF has its own Start and End number)
 # --------------------------------------------------------------------------
 class BatchTab(ttk.Frame):
     def __init__(self, master, app):
@@ -635,11 +635,13 @@ class BatchTab(ttk.Frame):
         self.rows = []
         left = ttk.Frame(self)
         left.pack(side="left", fill="both", expand=True, padx=8, pady=8)
+
         fr = ttk.LabelFrame(left, text="1. Workbook PDFs")
         fr.pack(fill="both", expand=True)
-        cols = ("file", "pages", "start", "sets", "end")
+        cols = ("file", "pages", "start", "end", "sets")
         self.tv = ttk.Treeview(fr, columns=cols, show="headings", height=8, selectmode="browse")
-        for c, t, w in (("file", "File", 260), ("pages", "Pages", 55), ("start", "Start", 70), ("sets", "Sets", 55), ("end", "End", 70)):
+        for c, t, w in (("file", "File", 260), ("pages", "Pages", 55), ("start", "Start", 70),
+                        ("end", "End", 70), ("sets", "Sets", 55)):
             self.tv.heading(c, text=t)
             self.tv.column(c, width=w, anchor="w" if c == "file" else "center")
         self.tv.pack(fill="both", expand=True, padx=6, pady=6)
@@ -650,25 +652,28 @@ class BatchTab(ttk.Frame):
         ttk.Button(bt, text="Remove selected", command=self.remove).pack(side="left", padx=4)
         ttk.Button(bt, text="Clear", command=self.clear).pack(side="left")
 
-        fn = ttk.LabelFrame(left, text="2. Numbering")
+        fn = ttk.LabelFrame(left, text="2. Numbering (each PDF has its own Start and End)")
         fn.pack(fill="x", pady=8)
-        self.cont = tk.BooleanVar(value=True)
+        self.cont = tk.BooleanVar(value=False)
         self.first = tk.StringVar(value="1")
         self.def_sets = tk.StringVar(value="4")
-        self.e_start, self.e_sets = tk.StringVar(), tk.StringVar()
-        ttk.Checkbutton(fn, text="Continue numbering from one file to the next", variable=self.cont, command=self.recalc).grid(row=0, column=0, columnspan=4, sticky="w", padx=6, pady=3)
-        ttk.Label(fn, text="First number").grid(row=1, column=0, sticky="e", padx=6)
-        e = ttk.Entry(fn, textvariable=self.first, width=8)
-        e.grid(row=1, column=1, sticky="w")
-        ttk.Label(fn, text="Default sets per file").grid(row=1, column=2, sticky="e", padx=6)
-        ttk.Entry(fn, textvariable=self.def_sets, width=6).grid(row=1, column=3, sticky="w")
-        self.first.trace_add("write", lambda *a: self.recalc())
-        ttk.Label(fn, text="Selected file:  start").grid(row=2, column=0, sticky="e", padx=6, pady=4)
-        ttk.Entry(fn, textvariable=self.e_start, width=8).grid(row=2, column=1, sticky="w")
-        ttk.Label(fn, text="sets").grid(row=2, column=2, sticky="e")
-        ttk.Entry(fn, textvariable=self.e_sets, width=6).grid(row=2, column=3, sticky="w")
-        ttk.Button(fn, text="Apply to selected", command=self.apply_sel).grid(row=2, column=4, padx=8)
-        ttk.Label(fn, text="(When 'continue' is ticked, only the first number above sets the start; later starts follow automatically.)", foreground="#666").grid(row=3, column=0, columnspan=5, sticky="w", padx=6)
+        self.e_start, self.e_end = tk.StringVar(), tk.StringVar()
+
+        ttk.Label(fn, text="Selected PDF:   Start").grid(row=0, column=0, sticky="e", padx=6, pady=4)
+        ttk.Entry(fn, textvariable=self.e_start, width=8).grid(row=0, column=1, sticky="w")
+        ttk.Label(fn, text="End").grid(row=0, column=2, sticky="e", padx=6)
+        ttk.Entry(fn, textvariable=self.e_end, width=8).grid(row=0, column=3, sticky="w")
+        ttk.Button(fn, text="Apply to selected", command=self.apply_sel).grid(row=0, column=4, padx=8)
+
+        ttk.Label(fn, text="Newly added PDFs:   first number").grid(row=1, column=0, sticky="e", padx=6, pady=4)
+        ttk.Entry(fn, textvariable=self.first, width=8).grid(row=1, column=1, sticky="w")
+        ttk.Label(fn, text="sets").grid(row=1, column=2, sticky="e", padx=6)
+        ttk.Entry(fn, textvariable=self.def_sets, width=8).grid(row=1, column=3, sticky="w")
+
+        ttk.Checkbutton(fn, text="Continue numbering from the previous file (overrides Start of later files)",
+                        variable=self.cont, command=self.recalc).grid(row=2, column=0, columnspan=5, sticky="w", padx=6, pady=3)
+        ttk.Label(fn, text="Click a file, type its Start and End, then press 'Apply to selected'.",
+                  foreground="#666").grid(row=3, column=0, columnspan=5, sticky="w", padx=6)
 
         fo = ttk.LabelFrame(left, text="3. Output")
         fo.pack(fill="x")
@@ -690,6 +695,7 @@ class BatchTab(ttk.Frame):
         self.fmt = SeqFormat(self)
         self.fmt.pack(side="left", fill="y", padx=8, pady=8)
 
+    # ---- list handling
     def add(self):
         for p in choose_pdfs():
             try:
@@ -697,8 +703,12 @@ class BatchTab(ttk.Frame):
             except Exception as e:
                 messagebox.showwarning("PDF", "%s\n%s" % (os.path.basename(p), e))
                 continue
-            sets = int(to_float(self.def_sets.get(), 4))
-            self.rows.append({"path": p, "pages": n, "start": int(to_float(self.first.get(), 1)), "sets": max(1, sets)})
+            sets = max(1, int(to_float(self.def_sets.get(), 4)))
+            if self.rows:
+                start = self.rows[-1]["end"] + 1
+            else:
+                start = int(to_float(self.first.get(), 1))
+            self.rows.append({"path": p, "pages": n, "start": start, "end": start + sets - 1})
         self.recalc()
 
     def remove(self):
@@ -711,44 +721,62 @@ class BatchTab(ttk.Frame):
         self.rows = []
         self.recalc()
 
-    def recalc(self):
-        prev_end = None
-        for i, r in enumerate(self.rows):
-            if self.cont.get():
-                r["start"] = int(to_float(self.first.get(), 1)) if i == 0 else prev_end + 1
-            prev_end = r["start"] + r["sets"] - 1
+    def recalc(self, keep=None):
+        if self.cont.get():
+            prev_end = None
+            for i, r in enumerate(self.rows):
+                if i > 0:
+                    n = r["end"] - r["start"] + 1
+                    r["start"] = prev_end + 1
+                    r["end"] = r["start"] + n - 1
+                prev_end = r["end"]
         self.tv.delete(*self.tv.get_children())
-        for r in self.rows:
-            self.tv.insert("", "end", values=(os.path.basename(r["path"]), r["pages"], r["start"], r["sets"], r["start"] + r["sets"] - 1))
+        for i, r in enumerate(self.rows):
+            self.tv.insert("", "end", iid=str(i), values=(
+                os.path.basename(r["path"]), r["pages"], r["start"], r["end"], r["end"] - r["start"] + 1))
+        if keep is not None and 0 <= keep < len(self.rows):
+            self.tv.selection_set(str(keep))
 
     def on_select(self, *a):
         sel = self.tv.selection()
         if sel:
             r = self.rows[self.tv.index(sel[0])]
             self.e_start.set(str(r["start"]))
-            self.e_sets.set(str(r["sets"]))
+            self.e_end.set(str(r["end"]))
 
     def apply_sel(self):
         sel = self.tv.selection()
         if not sel:
+            messagebox.showinfo("Batch", "Click a file in the list first.")
             return
         i = self.tv.index(sel[0])
         try:
-            self.rows[i]["sets"] = to_int(self.e_sets.get(), "Sets", 1)
-            if not self.cont.get() or i == 0:
-                self.rows[i]["start"] = to_int(self.e_start.get(), "Start", 0)
-                if self.cont.get():
-                    self.first.set(str(self.rows[i]["start"]))
+            st = to_int(self.e_start.get(), "Start", 0)
+            en = to_int(self.e_end.get(), "End", 0)
+            if en < st:
+                raise ValueError("End number cannot be lower than Start number.")
         except ValueError as e:
             messagebox.showwarning("Batch", str(e))
             return
-        self.recalc()
+        self.rows[i]["start"], self.rows[i]["end"] = st, en
+        self.recalc(keep=i)
 
+    # ---- run
     def run(self):
         try:
             if not self.rows:
                 raise ValueError("Add at least one PDF.")
             self.recalc()
+            # warn if two files use some of the same numbers
+            ranges = sorted((r["start"], r["end"], os.path.basename(r["path"])) for r in self.rows)
+            for a, b in zip(ranges, ranges[1:]):
+                if b[0] <= a[1]:
+                    if not messagebox.askyesno(
+                            "Overlapping numbers",
+                            "%s (%d-%d) and %s (%d-%d) use some of the same numbers.\n\nContinue anyway?"
+                            % (a[2], a[0], a[1], b[2], b[0], b[1])):
+                        return
+                    break
             fmt, sec = self.fmt.get(), self.security.get()
             outs = []
             for r in self.rows:
@@ -760,7 +788,7 @@ class BatchTab(ttk.Frame):
                         self.log.write("Skipped: " + dst)
                         continue
                     overwrite = True
-                cfg = dict(fmt, start=r["start"], sets=r["sets"])
+                cfg = dict(fmt, start=r["start"], sets=r["end"] - r["start"] + 1)
                 try:
                     info = eng.sequence_pdf(r["path"], dst, cfg, sec, overwrite)
                     outs.append(dst)
