@@ -16,12 +16,15 @@ import secrets
 import getpass
 import datetime
 
+from PIL import Image, ImageChops, ImageFilter, ImageOps
 from reportlab.pdfgen import canvas as rl_canvas
 from reportlab.lib.colors import HexColor
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from pypdf import PdfReader, PdfWriter, Transformation
 
+APP_NAME = "e-Stamp"
+APP_VERSION = "0.2 (prototype)"
 MM = 72.0 / 25.4  # points per millimetre
 
 if getattr(sys, "frozen", False):
@@ -270,6 +273,16 @@ def draw_stamp(c, stamp, cx, cy, extra_lines=()):
     c.restoreState()
 
 
+def scale_stamp(stamp, factor):
+    """Copy of a stamp resized by `factor` (1.0 = designed size): box, text and lines scale together."""
+    s = dict(stamp)
+    f = max(0.1, float(factor))
+    for k in ("width_mm", "height_mm", "font_size"):
+        s[k] = float(s.get(k, 0)) * f
+    s["line_width"] = max(0.5, float(s.get("line_width", 2)) * f)
+    return s
+
+
 def _rot_bbox(w, h, angle):
     a = math.radians(angle)
     return (abs(w * math.cos(a)) + abs(h * math.sin(a)),
@@ -283,6 +296,87 @@ def anchor_center(anchor, pw, ph, w, h, margin_mm):
     x = m + w / 2 if col == "left" else (pw - m - w / 2 if col == "right" else pw / 2)
     y = ph - m - h / 2 if row == "top" else (m + h / 2 if row == "bottom" else ph / 2)
     return x, y
+
+
+# --------------------------------------------------------------------------
+# Scanned physical stamps (stamped on white paper, then scanned)
+# --------------------------------------------------------------------------
+def _strength(im):
+    """Darkest colour channel per pixel: 255 = white paper, low = ink of any colour."""
+    r, g, b = im.convert("RGB").split()
+    return ImageChops.darker(ImageChops.darker(r, g), b)
+
+
+def suggest_threshold(img):
+    """Guess the paper brightness of a scan and return a good cut-off just below it."""
+    hist = _strength(ImageOps.exif_transpose(img)).histogram()
+    total, run, paper = float(sum(hist)), 0, 255
+    for v in range(256):
+        run += hist[v]
+        if run / total >= 0.80:
+            paper = v
+            break
+    return int(max(60, min(235, paper - 30)))
+
+
+def clean_scanned_stamp(img, threshold=200, softness=40, mode="original",
+                        color="#0033AA", despeckle=False, trim_pct=2.0,
+                        rotate=0, max_side=None):
+    """Scan of a stamp on white paper -> RGBA image with a transparent background.
+    threshold: paper lighter than this becomes transparent
+    softness : width of the soft edge (bigger = smoother, fainter edges)
+    mode     : 'original' keeps the scanned ink colour, 'single' paints it in `color`
+    trim_pct : % cut off every edge first (scanner shadows / black borders)"""
+    im = ImageOps.exif_transpose(img).convert("RGB")
+    if rotate:
+        im = im.rotate(-int(rotate), expand=True)  # clockwise degrees
+    if max_side and max(im.size) > max_side:
+        im = im.copy()
+        im.thumbnail((max_side, max_side))
+    if trim_pct and trim_pct > 0:
+        dx, dy = int(im.width * trim_pct / 100.0), int(im.height * trim_pct / 100.0)
+        if im.width - 2 * dx > 10 and im.height - 2 * dy > 10:
+            im = im.crop((dx, dy, im.width - dx, im.height - dy))
+    thr, soft = int(threshold), max(1, int(softness))
+    lut = []
+    for v in range(256):
+        if v >= thr:
+            lut.append(0)
+        elif v <= thr - soft:
+            lut.append(255)
+        else:
+            lut.append(int(255 * (thr - v) / float(soft)))
+    alpha = _strength(im).point(lut)
+    if despeckle:
+        alpha = alpha.filter(ImageFilter.MedianFilter(3))
+    rgb = Image.new("RGB", im.size, color) if mode == "single" else im
+    out = rgb.convert("RGBA")
+    out.putalpha(alpha)
+    box = alpha.point(lambda a: 255 if a > 40 else 0).getbbox()
+    if box:
+        pad = max(2, int(max(im.size) * 0.005))
+        out = out.crop((max(0, box[0] - pad), max(0, box[1] - pad),
+                        min(im.width, box[2] + pad), min(im.height, box[3] + pad)))
+    return out
+
+
+def save_image_stamp(name, pil_img, width_mm=40):
+    """Save a (transparent PNG) image as a named stamp."""
+    os.makedirs(IMAGE_DIR, exist_ok=True)
+    rel = "images/" + _safe_name(name) + ".png"
+    pil_img.save(os.path.join(STAMP_DIR, rel), optimize=True)
+    s = new_stamp(name)
+    s.update(kind="image", image=rel, lines=[], width_mm=width_mm, height_mm=width_mm)
+    save_stamp(s)
+    return s
+
+
+def import_scanned_stamp(name, src_path, width_mm=40, **opts):
+    """One-call version (no GUI): clean a scan and save it as a stamp."""
+    opts.setdefault("max_side", 2400)
+    if "threshold" not in opts:
+        opts["threshold"] = suggest_threshold(Image.open(src_path))
+    return save_image_stamp(name, clean_scanned_stamp(Image.open(src_path), **opts), width_mm)
 
 
 # --------------------------------------------------------------------------
@@ -469,3 +563,81 @@ def merge_pdfs(paths, dst, security=None, overwrite=False):
         for page in _open_reader(p).pages:
             writer.add_page(page)
     return _write(writer, dst, security)
+
+
+# --------------------------------------------------------------------------
+# Merge and page removal
+# --------------------------------------------------------------------------
+def parse_removal(spec, n):
+    """'2,5-7' | 'odd' | 'even' | '3-end' | 'odd,10'  ->  set of 0-based page indexes to remove.
+    Page numbers count from 1; 'end' (or 'last') means the last page."""
+    idx = set()
+    for part in str(spec or "").lower().replace(" ", "").split(","):
+        if not part or part in ("none", "-"):
+            continue
+        if part == "odd":
+            idx.update(range(0, n, 2))
+            continue
+        if part == "even":
+            idx.update(range(1, n, 2))
+            continue
+        a, sep, b = part.partition("-")
+
+        def num(t):
+            return n if t in ("end", "last") else int(t)
+
+        try:
+            lo = num(a)
+            hi = num(b) if sep else lo
+        except ValueError:
+            raise ValueError("Cannot read '%s'. Use numbers, ranges (2-5), odd, even or end." % part)
+        if lo < 1 or hi > n or lo > hi:
+            raise ValueError("Page '%s' is outside 1-%d." % (part, n))
+        idx.update(range(lo - 1, hi))
+    return idx
+
+
+def pages_to_drop(spec, mode, n):
+    """Indexes to drop. mode 'remove' = drop the listed pages; 'keep' = keep only the listed pages.
+    A blank rule changes nothing."""
+    if str(spec or "").strip() in ("", "-"):
+        return set()
+    listed = parse_removal(spec, n)
+    return set(range(n)) - listed if mode == "keep" else listed
+
+
+def merge_edit(items, dst, final_remove="", security=None, overwrite=False, final_mode="remove"):
+    """Merge PDFs in the given order, removing pages first from each file (spec per file) and
+    then from the merged result (final_remove, numbered after merging).
+    items = [(path, spec) or (path, spec, mode), ...] with mode 'remove' (default) or 'keep'.
+    final_mode works the same for the merged result. A single file just removes/keeps pages."""
+    if not items:
+        raise ValueError("Add at least one PDF.")
+    for item in items:
+        src = item[0]
+        if os.path.normcase(os.path.abspath(src)) == os.path.normcase(os.path.abspath(dst)):
+            raise ValueError("Output file must be different from the original files.")
+    if os.path.exists(dst) and not overwrite:
+        raise FileExistsError(dst)
+    os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
+    pages, total = [], 0
+    for item in items:
+        src, spec = item[0], item[1]
+        mode = item[2] if len(item) > 2 else "remove"
+        reader = _open_reader(src)
+        n = len(reader.pages)
+        total += n
+        try:
+            rem = pages_to_drop(spec, mode, n)
+        except ValueError as e:
+            raise ValueError("%s: %s" % (os.path.basename(src), e))
+        pages.extend(p for i, p in enumerate(reader.pages) if i not in rem)
+    final = pages_to_drop(final_remove, final_mode, len(pages))
+    keep = [p for i, p in enumerate(pages) if i not in final]
+    if not keep:
+        raise ValueError("All pages would be removed - nothing to save.")
+    writer = PdfWriter()
+    for p in keep:
+        writer.add_page(p)
+    owner = _write(writer, dst, security)
+    return {"files": len(items), "input_pages": total, "output_pages": len(keep), "owner_password": owner}

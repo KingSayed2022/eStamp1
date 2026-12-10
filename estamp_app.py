@@ -1,30 +1,44 @@
 """
 e-Stamp  -  desktop prototype (Tkinter, Python 3.8 for Windows 7 and later).
-Tabs: Stamp_Designer | Stamp_Doc | Sequences | Batch Sequences
+Tabs: Stamp_Designer | Stamp_Doc | Sequences | Batch Sequences | Merge_Edit | About
 """
-import hashlib
-
-_orig_md5 = hashlib.md5
-
-def _md5_compat(*args, **kwargs):
-    kwargs.pop("usedforsecurity", None)
-    return _orig_md5(*args, **kwargs)
-
-hashlib.md5 = _md5_compat
 import os
 import getpass
 import datetime
+import traceback
+import platform
+import webbrowser
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, colorchooser, simpledialog
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageOps, ImageTk
 
 import estamp_engine as eng
 
 APP_TITLE = "e-Stamp  (prototype)"
 CAPTION = "Developed by Sayed Mahaboob Subhani- Senior Pharmaceutical professional"
 PHOTO = os.path.join(eng.APP_DIR, "assets", "developer.png")
+MANUAL = os.path.join(eng.APP_DIR, "docs", "e-Stamp_User_Manual.pdf")
 RESAMPLE = getattr(Image, "Resampling", Image).LANCZOS
+
+
+def log_error(text):
+    try:
+        with open(os.path.join(eng.APP_DIR, "estamp_error.log"), "a", encoding="utf-8") as fh:
+            fh.write("[%s]\n%s\n" % (datetime.datetime.now().isoformat(" ", "seconds"), text))
+    except Exception:
+        pass
+
+
+def open_path(path):
+    """Open a file or folder with the Windows default program."""
+    if not os.path.exists(path):
+        messagebox.showwarning("Not found", "Cannot find:\n" + path)
+        return
+    if hasattr(os, "startfile"):
+        os.startfile(path)
+    else:
+        webbrowser.open("file://" + path)
 
 
 def load_photo(height):
@@ -120,7 +134,7 @@ class SeqFormat(ttk.LabelFrame):
         self.on_change = on_change
         yy = datetime.date.today().strftime("%y")
         self.prefix = tk.StringVar(value="")
-        self.digits = tk.StringVar(value="3")
+        self.digits = tk.StringVar(value="4")
         self.suffix = tk.StringVar(value="/" + yy)
         self.anchor = tk.StringVar(value="top-right")
         self.margin = tk.StringVar(value="10")
@@ -156,7 +170,7 @@ class SeqFormat(ttk.LabelFrame):
     def get(self):
         return {
             "prefix": self.prefix.get(),
-            "digits": max(1, int(to_float(self.digits.get(), 3))),
+            "digits": max(1, int(to_float(self.digits.get(), 4))),
             "suffix": self.suffix.get(),
             "anchor": self.anchor.get(),
             "margin_mm": to_float(self.margin.get(), 10),
@@ -169,6 +183,92 @@ class SeqFormat(ttk.LabelFrame):
 def choose_pdfs(multiple=True):
     kw = dict(title="Select PDF file(s)", filetypes=[("PDF files", "*.pdf")])
     return list(filedialog.askopenfilenames(**kw)) if multiple else filedialog.askopenfilename(**kw)
+
+
+class ScanDialog(tk.Toplevel):
+    """Turn a scan of a physical stamp (stamped on white paper) into a transparent stamp."""
+
+    def __init__(self, master, app, path):
+        super().__init__(master)
+        self.title("Import scanned stamp")
+        self.app, self.path, self.rot = app, path, 0
+        src = Image.open(path)
+        src.load()
+        self.src = ImageOps.exif_transpose(src).convert("RGB")
+        self.small = self.src.copy()
+        self.small.thumbnail((700, 700))
+        self.thr = tk.IntVar(value=eng.suggest_threshold(self.src))
+        self.soft = tk.IntVar(value=40)
+        self.mode = tk.StringVar(value="original")
+        self.color = tk.StringVar(value="#0033AA")
+        self.speck = tk.BooleanVar(value=False)
+        self.trim = tk.BooleanVar(value=True)
+        self.name = tk.StringVar(value=os.path.splitext(os.path.basename(path))[0])
+        self.wmm = tk.StringVar(value="40")
+        self._tk = None
+
+        ctl = ttk.Frame(self)
+        ctl.pack(side="left", fill="y", padx=10, pady=10)
+        ttk.Label(ctl, text="1. Remove white paper").pack(anchor="w")
+        ttk.Label(ctl, text="Threshold (higher = keeps fainter ink)").pack(anchor="w")
+        tk.Scale(ctl, from_=60, to=250, orient="horizontal", variable=self.thr, length=230,
+                 command=lambda v: self.update_preview()).pack(anchor="w")
+        ttk.Label(ctl, text="Edge softness").pack(anchor="w")
+        tk.Scale(ctl, from_=5, to=120, orient="horizontal", variable=self.soft, length=230,
+                 command=lambda v: self.update_preview()).pack(anchor="w")
+        ttk.Checkbutton(ctl, text="Trim scanner edges", variable=self.trim, command=self.update_preview).pack(anchor="w")
+        ttk.Checkbutton(ctl, text="Clean small specks", variable=self.speck, command=self.update_preview).pack(anchor="w")
+        ttk.Button(ctl, text="Rotate 90 degrees", command=self.rotate).pack(anchor="w", pady=4)
+        ttk.Label(ctl, text="2. Ink colour").pack(anchor="w", pady=(8, 0))
+        ttk.Radiobutton(ctl, text="Keep scanned colour", variable=self.mode, value="original", command=self.update_preview).pack(anchor="w")
+        row = ttk.Frame(ctl)
+        row.pack(anchor="w")
+        ttk.Radiobutton(row, text="Single colour", variable=self.mode, value="single", command=self.update_preview).pack(side="left")
+        ColorButton(row, self.color, self.update_preview).pack(side="left", padx=6)
+        ttk.Label(ctl, text="3. Save as stamp").pack(anchor="w", pady=(8, 0))
+        r2 = ttk.Frame(ctl)
+        r2.pack(anchor="w")
+        ttk.Label(r2, text="Name").pack(side="left")
+        ttk.Entry(r2, textvariable=self.name, width=20).pack(side="left", padx=4)
+        r3 = ttk.Frame(ctl)
+        r3.pack(anchor="w", pady=3)
+        ttk.Label(r3, text="Width (mm)").pack(side="left")
+        ttk.Entry(r3, textvariable=self.wmm, width=6).pack(side="left", padx=4)
+        ttk.Button(ctl, text="Save stamp", command=self.save).pack(anchor="w", pady=8)
+        right = ttk.LabelFrame(self, text="Preview (grey = transparent)")
+        right.pack(side="left", fill="both", expand=True, padx=10, pady=10)
+        self.cv = tk.Canvas(right, width=460, height=440, bg="#cfd8e3", highlightthickness=0)
+        self.cv.pack(padx=8, pady=8)
+        self.update_preview()
+
+    def opts(self):
+        return dict(threshold=int(self.thr.get()), softness=int(self.soft.get()), mode=self.mode.get(),
+                    color=self.color.get(), despeckle=self.speck.get(),
+                    trim_pct=2.0 if self.trim.get() else 0, rotate=self.rot)
+
+    def rotate(self):
+        self.rot = (self.rot + 90) % 360
+        self.update_preview()
+
+    def update_preview(self):
+        out = eng.clean_scanned_stamp(self.small, **self.opts())
+        out.thumbnail((440, 420))
+        self._tk = ImageTk.PhotoImage(out)
+        self.cv.delete("all")
+        self.cv.create_image(230, 220, image=self._tk)
+
+    def save(self):
+        name = self.name.get().strip()
+        if not name:
+            messagebox.showwarning("Stamp name", "Please give the stamp a name.", parent=self)
+            return
+        out = eng.clean_scanned_stamp(Image.open(self.path), max_side=2400, **self.opts())
+        s = eng.save_image_stamp(name, out, max(5, to_float(self.wmm.get(), 40)))
+        self.app.designer.refresh_list(select=s["name"])
+        self.app.designer.load_into_form(s)
+        self.app.stamps_changed()
+        self.destroy()
+        messagebox.showinfo("Saved", "Stamp '%s' saved. Select it in Stamp_Doc." % s["name"])
 
 
 # --------------------------------------------------------------------------
@@ -189,7 +289,8 @@ class DesignerTab(ttk.Frame):
         self.lb.bind("<<ListboxSelect>>", self.on_select)
         ttk.Button(left, text="New stamp", command=self.new_stamp).pack(fill="x", pady=(6, 0))
         ttk.Button(left, text="Delete selected", command=self.delete_stamp).pack(fill="x", pady=2)
-        ttk.Button(left, text="Upload company image as stamp...", command=self.upload_image).pack(fill="x", pady=2)
+        ttk.Button(left, text="Import scanned stamp...", command=self.import_scan).pack(fill="x", pady=2)
+        ttk.Button(left, text="Upload ready image...", command=self.upload_image).pack(fill="x", pady=2)
 
         mid = ttk.LabelFrame(self, text="Stamp design")
         mid.pack(side="left", fill="y", padx=6, pady=8)
@@ -306,6 +407,12 @@ class DesignerTab(ttk.Frame):
             self.app.stamps_changed()
             self.new_stamp()
 
+    def import_scan(self):
+        p = filedialog.askopenfilename(title="Select the scan of your stamp (stamped on white paper)",
+                                       filetypes=[("Images", "*.png *.jpg *.jpeg *.bmp *.tif *.tiff")])
+        if p:
+            ScanDialog(self.winfo_toplevel(), self.app, p)
+
     def upload_image(self):
         p = filedialog.askopenfilename(title="Select company image (logo / seal)",
                                        filetypes=[("Images", "*.png *.jpg *.jpeg *.bmp *.gif")])
@@ -388,6 +495,10 @@ class DocTab(ttk.Frame):
         self.pages = tk.StringVar(value="all")
         ttk.Label(fs, text="Pages (all, or e.g. 1,3-5)").grid(row=1, column=0, padx=6, pady=4, sticky="e")
         ttk.Entry(fs, textvariable=self.pages, width=14).grid(row=1, column=1, sticky="w")
+        self.scale = tk.StringVar(value="100")
+        ttk.Label(fs, text="Size (% of designed size)").grid(row=2, column=0, padx=6, pady=4, sticky="e")
+        ttk.Entry(fs, textvariable=self.scale, width=8).grid(row=2, column=1, sticky="w")
+        self.scale.trace_add("write", lambda *a: self.draw_free())
 
         fp = ttk.LabelFrame(left, text="3. Stamp location")
         fp.pack(fill="x")
@@ -459,6 +570,9 @@ class DocTab(ttk.Frame):
                 pass
         self.draw_free()
 
+    def _pct(self):
+        return min(500.0, max(10.0, to_float(self.scale.get(), 100.0))) / 100.0
+
     # --- free placement canvas
     def draw_free(self):
         cw = 150
@@ -466,7 +580,7 @@ class DocTab(ttk.Frame):
         self.cv.configure(height=ch)
         self.cv.delete("all")
         try:
-            s = eng.load_stamp(self.stamp_var.get())
+            s = eng.scale_stamp(eng.load_stamp(self.stamp_var.get()), self._pct())
             w, h = eng.stamp_size(s)
             bw, bh = eng._rot_bbox(w, h, float(s.get("angle", 0)))
         except Exception:
@@ -496,7 +610,7 @@ class DocTab(ttk.Frame):
                 raise ValueError("Add at least one PDF file.")
             if not self.stamp_var.get():
                 raise ValueError("Create or select a stamp first.")
-            stamp = eng.load_stamp(self.stamp_var.get())
+            stamp = eng.scale_stamp(eng.load_stamp(self.stamp_var.get()), self._pct())
             if self.mode.get() == "free":
                 pos = {"mode": "free", "fx": self.fx, "fy": self.fy}
             else:
@@ -627,7 +741,7 @@ class SeqTab(ttk.Frame):
 
 
 # --------------------------------------------------------------------------
-# Tab 4: Batch Sequences  (each PDF has its own Start and End number)
+# Tab 4: Batch Sequences
 # --------------------------------------------------------------------------
 class BatchTab(ttk.Frame):
     def __init__(self, master, app):
@@ -635,13 +749,11 @@ class BatchTab(ttk.Frame):
         self.rows = []
         left = ttk.Frame(self)
         left.pack(side="left", fill="both", expand=True, padx=8, pady=8)
-
         fr = ttk.LabelFrame(left, text="1. Workbook PDFs")
         fr.pack(fill="both", expand=True)
-        cols = ("file", "pages", "start", "end", "sets")
+        cols = ("file", "pages", "start", "sets", "end")
         self.tv = ttk.Treeview(fr, columns=cols, show="headings", height=8, selectmode="browse")
-        for c, t, w in (("file", "File", 260), ("pages", "Pages", 55), ("start", "Start", 70),
-                        ("end", "End", 70), ("sets", "Sets", 55)):
+        for c, t, w in (("file", "File", 240), ("pages", "Pages", 55), ("start", "Start", 90), ("sets", "Sets", 55), ("end", "End", 90)):
             self.tv.heading(c, text=t)
             self.tv.column(c, width=w, anchor="w" if c == "file" else "center")
         self.tv.pack(fill="both", expand=True, padx=6, pady=6)
@@ -652,28 +764,22 @@ class BatchTab(ttk.Frame):
         ttk.Button(bt, text="Remove selected", command=self.remove).pack(side="left", padx=4)
         ttk.Button(bt, text="Clear", command=self.clear).pack(side="left")
 
-        fn = ttk.LabelFrame(left, text="2. Numbering (each PDF has its own Start and End)")
+        fn = ttk.LabelFrame(left, text="2. Numbering - each workbook is independent")
         fn.pack(fill="x", pady=8)
-        self.cont = tk.BooleanVar(value=False)
         self.first = tk.StringVar(value="1")
         self.def_sets = tk.StringVar(value="4")
         self.e_start, self.e_end = tk.StringVar(), tk.StringVar()
-
-        ttk.Label(fn, text="Selected PDF:   Start").grid(row=0, column=0, sticky="e", padx=6, pady=4)
-        ttk.Entry(fn, textvariable=self.e_start, width=8).grid(row=0, column=1, sticky="w")
-        ttk.Label(fn, text="End").grid(row=0, column=2, sticky="e", padx=6)
-        ttk.Entry(fn, textvariable=self.e_end, width=8).grid(row=0, column=3, sticky="w")
-        ttk.Button(fn, text="Apply to selected", command=self.apply_sel).grid(row=0, column=4, padx=8)
-
-        ttk.Label(fn, text="Newly added PDFs:   first number").grid(row=1, column=0, sticky="e", padx=6, pady=4)
-        ttk.Entry(fn, textvariable=self.first, width=8).grid(row=1, column=1, sticky="w")
-        ttk.Label(fn, text="sets").grid(row=1, column=2, sticky="e", padx=6)
-        ttk.Entry(fn, textvariable=self.def_sets, width=8).grid(row=1, column=3, sticky="w")
-
-        ttk.Checkbutton(fn, text="Continue numbering from the previous file (overrides Start of later files)",
-                        variable=self.cont, command=self.recalc).grid(row=2, column=0, columnspan=5, sticky="w", padx=6, pady=3)
-        ttk.Label(fn, text="Click a file, type its Start and End, then press 'Apply to selected'.",
-                  foreground="#666").grid(row=3, column=0, columnspan=5, sticky="w", padx=6)
+        ttk.Label(fn, text="New files start at").grid(row=0, column=0, sticky="e", padx=6, pady=3)
+        ttk.Entry(fn, textvariable=self.first, width=8).grid(row=0, column=1, sticky="w")
+        ttk.Label(fn, text="with sets").grid(row=0, column=2, sticky="e", padx=6)
+        ttk.Entry(fn, textvariable=self.def_sets, width=6).grid(row=0, column=3, sticky="w")
+        ttk.Label(fn, text="Selected file: start").grid(row=1, column=0, sticky="e", padx=6, pady=4)
+        ttk.Entry(fn, textvariable=self.e_start, width=8).grid(row=1, column=1, sticky="w")
+        ttk.Label(fn, text="end").grid(row=1, column=2, sticky="e")
+        ttk.Entry(fn, textvariable=self.e_end, width=6).grid(row=1, column=3, sticky="w")
+        ttk.Button(fn, text="Apply to selected", command=self.apply_sel).grid(row=1, column=4, padx=6)
+        ttk.Button(fn, text="Apply to all files", command=self.apply_all).grid(row=1, column=5)
+        ttk.Label(fn, text="Example: A = 1 to 5, B = 3 to 7, C = 1 to 10 (sets = end - start + 1).", foreground="#666").grid(row=2, column=0, columnspan=6, sticky="w", padx=6)
 
         fo = ttk.LabelFrame(left, text="3. Output")
         fo.pack(fill="x")
@@ -692,10 +798,9 @@ class BatchTab(ttk.Frame):
         self.log = LogBox(left, height=5)
         self.log.pack(fill="both", expand=True)
 
-        self.fmt = SeqFormat(self)
+        self.fmt = SeqFormat(self, self.recalc)
         self.fmt.pack(side="left", fill="y", padx=8, pady=8)
 
-    # ---- list handling
     def add(self):
         for p in choose_pdfs():
             try:
@@ -703,12 +808,8 @@ class BatchTab(ttk.Frame):
             except Exception as e:
                 messagebox.showwarning("PDF", "%s\n%s" % (os.path.basename(p), e))
                 continue
-            sets = max(1, int(to_float(self.def_sets.get(), 4)))
-            if self.rows:
-                start = self.rows[-1]["end"] + 1
-            else:
-                start = int(to_float(self.first.get(), 1))
-            self.rows.append({"path": p, "pages": n, "start": start, "end": start + sets - 1})
+            sets = int(to_float(self.def_sets.get(), 4))
+            self.rows.append({"path": p, "pages": n, "start": int(to_float(self.first.get(), 1)), "sets": max(1, sets)})
         self.recalc()
 
     def remove(self):
@@ -721,62 +822,59 @@ class BatchTab(ttk.Frame):
         self.rows = []
         self.recalc()
 
-    def recalc(self, keep=None):
-        if self.cont.get():
-            prev_end = None
-            for i, r in enumerate(self.rows):
-                if i > 0:
-                    n = r["end"] - r["start"] + 1
-                    r["start"] = prev_end + 1
-                    r["end"] = r["start"] + n - 1
-                prev_end = r["end"]
+    def recalc(self):
+        try:
+            f = self.fmt.get()
+        except Exception:
+            f = {"digits": 4}
         self.tv.delete(*self.tv.get_children())
-        for i, r in enumerate(self.rows):
-            self.tv.insert("", "end", iid=str(i), values=(
-                os.path.basename(r["path"]), r["pages"], r["start"], r["end"], r["end"] - r["start"] + 1))
-        if keep is not None and 0 <= keep < len(self.rows):
-            self.tv.selection_set(str(keep))
+        for r in self.rows:
+            end = r["start"] + r["sets"] - 1
+            self.tv.insert("", "end", values=(os.path.basename(r["path"]), r["pages"],
+                           eng.format_number(f, r["start"]), r["sets"], eng.format_number(f, end)))
 
     def on_select(self, *a):
         sel = self.tv.selection()
         if sel:
             r = self.rows[self.tv.index(sel[0])]
             self.e_start.set(str(r["start"]))
-            self.e_end.set(str(r["end"]))
+            self.e_end.set(str(r["start"] + r["sets"] - 1))
+
+    def _read_range(self):
+        start = to_int(self.e_start.get(), "Start", 0)
+        end = to_int(self.e_end.get(), "End", 0)
+        if end < start:
+            raise ValueError("End number must be the same as or greater than the start number.")
+        return start, end - start + 1
 
     def apply_sel(self):
         sel = self.tv.selection()
         if not sel:
-            messagebox.showinfo("Batch", "Click a file in the list first.")
+            messagebox.showinfo("Batch", "Select a file in the list first.")
             return
-        i = self.tv.index(sel[0])
         try:
-            st = to_int(self.e_start.get(), "Start", 0)
-            en = to_int(self.e_end.get(), "End", 0)
-            if en < st:
-                raise ValueError("End number cannot be lower than Start number.")
+            start, sets = self._read_range()
         except ValueError as e:
             messagebox.showwarning("Batch", str(e))
             return
-        self.rows[i]["start"], self.rows[i]["end"] = st, en
-        self.recalc(keep=i)
+        r = self.rows[self.tv.index(sel[0])]
+        r["start"], r["sets"] = start, sets
+        self.recalc()
 
-    # ---- run
+    def apply_all(self):
+        try:
+            start, sets = self._read_range()
+        except ValueError as e:
+            messagebox.showwarning("Batch", str(e))
+            return
+        for r in self.rows:
+            r["start"], r["sets"] = start, sets
+        self.recalc()
+
     def run(self):
         try:
             if not self.rows:
                 raise ValueError("Add at least one PDF.")
-            self.recalc()
-            # warn if two files use some of the same numbers
-            ranges = sorted((r["start"], r["end"], os.path.basename(r["path"])) for r in self.rows)
-            for a, b in zip(ranges, ranges[1:]):
-                if b[0] <= a[1]:
-                    if not messagebox.askyesno(
-                            "Overlapping numbers",
-                            "%s (%d-%d) and %s (%d-%d) use some of the same numbers.\n\nContinue anyway?"
-                            % (a[2], a[0], a[1], b[2], b[0], b[1])):
-                        return
-                    break
             fmt, sec = self.fmt.get(), self.security.get()
             outs = []
             for r in self.rows:
@@ -788,7 +886,7 @@ class BatchTab(ttk.Frame):
                         self.log.write("Skipped: " + dst)
                         continue
                     overwrite = True
-                cfg = dict(fmt, start=r["start"], sets=r["end"] - r["start"] + 1)
+                cfg = dict(fmt, start=r["start"], sets=r["sets"])
                 try:
                     info = eng.sequence_pdf(r["path"], dst, cfg, sec, overwrite)
                     outs.append(dst)
@@ -805,6 +903,232 @@ class BatchTab(ttk.Frame):
             self.log.write("Finished: %d of %d file(s)." % (len(outs), len(self.rows)))
         except Exception as e:
             messagebox.showwarning("Batch Sequences", str(e))
+
+
+# --------------------------------------------------------------------------
+# Tab 5: Merge_Edit
+# --------------------------------------------------------------------------
+class MergeTab(ttk.Frame):
+    """Merge any number of PDFs and remove unwanted pages (specific, ranges, odd, even)."""
+
+    def __init__(self, master, app):
+        super().__init__(master)
+        self.rows = []
+        left = ttk.Frame(self)
+        left.pack(side="left", fill="both", expand=True, padx=8, pady=8)
+        right = ttk.Frame(self)
+        right.pack(side="left", fill="y", padx=8, pady=8)
+
+        fr = ttk.LabelFrame(left, text="1. PDF files (merged in this order)")
+        fr.pack(fill="both", expand=True)
+        self.tv = ttk.Treeview(fr, columns=("no", "file", "pages", "remove"), show="headings", height=11, selectmode="browse")
+        for c, t, w in (("no", "#", 35), ("file", "File", 330), ("pages", "Pages", 55), ("remove", "Page rule", 150)):
+            self.tv.heading(c, text=t)
+            self.tv.column(c, width=w, anchor="w" if c == "file" else "center")
+        self.tv.pack(fill="both", expand=True, padx=6, pady=6)
+        self.tv.bind("<<TreeviewSelect>>", self.on_select)
+        bt = ttk.Frame(fr)
+        bt.pack(fill="x", padx=6, pady=(0, 6))
+        for txt, cmd in (("Add PDFs...", self.add), ("Move up", lambda: self.move(-1)), ("Move down", lambda: self.move(1)),
+                         ("Remove selected", self.remove), ("Clear", self.clear)):
+            ttk.Button(bt, text=txt, command=cmd).pack(side="left", padx=(0, 4))
+        self.log = LogBox(left, height=6)
+        self.log.pack(fill="x", pady=(8, 0))
+
+        fp = ttk.LabelFrame(right, text="2. Pages of the selected file")
+        fp.pack(fill="x")
+        self.sel_rm = tk.StringVar()
+        self.sel_mode = tk.StringVar(value="remove")
+        mr = ttk.Frame(fp)
+        mr.pack(anchor="w", padx=8, pady=(6, 0))
+        ttk.Radiobutton(mr, text="Remove these pages", variable=self.sel_mode, value="remove").pack(side="left", padx=(0, 10))
+        ttk.Radiobutton(mr, text="Keep only these pages", variable=self.sel_mode, value="keep").pack(side="left")
+        ttk.Entry(fp, textvariable=self.sel_rm, width=34).pack(anchor="w", padx=8, pady=(4, 2))
+        q = ttk.Frame(fp)
+        q.pack(anchor="w", padx=8)
+        for txt, val in (("Odd", "odd"), ("Even", "even"), ("First", "1"), ("Last", "end")):
+            ttk.Button(q, text=txt, width=7, command=lambda v=val: self.sel_rm.set(v)).pack(side="left", padx=(0, 4))
+        q2 = ttk.Frame(fp)
+        q2.pack(anchor="w", padx=8, pady=6)
+        ttk.Button(q2, text="Apply to selected", command=self.apply_sel).pack(side="left", padx=(0, 4))
+        ttk.Button(q2, text="Apply to all files", command=self.apply_all).pack(side="left")
+        ttk.Label(fp, text="Examples:  2,5-7    odd    even    3-end    odd,10\nPage 1 = first page. 'end' = last page.", foreground="#666").pack(anchor="w", padx=8, pady=(0, 6))
+
+        ff = ttk.LabelFrame(right, text="3. Pages of the merged result")
+        ff.pack(fill="x", pady=8)
+        self.final_rm = tk.StringVar()
+        self.final_mode = tk.StringVar(value="remove")
+        fm = ttk.Frame(ff)
+        fm.pack(anchor="w", padx=8, pady=(6, 0))
+        ttk.Radiobutton(fm, text="Remove these pages", variable=self.final_mode, value="remove").pack(side="left", padx=(0, 10))
+        ttk.Radiobutton(fm, text="Keep only these pages", variable=self.final_mode, value="keep").pack(side="left")
+        self.final_mode.trace_add("write", lambda *a: self.update_summary())
+        ttk.Entry(ff, textvariable=self.final_rm, width=34).pack(anchor="w", padx=8, pady=6)
+        ttk.Label(ff, text="Page numbers after merging (same examples).", foreground="#666").pack(anchor="w", padx=8, pady=(0, 6))
+        self.final_rm.trace_add("write", lambda *a: self.update_summary())
+        self.summary = ttk.Label(right, text="", foreground="#003366")
+        self.summary.pack(anchor="w", pady=(0, 6))
+
+        fo = ttk.LabelFrame(right, text="4. Output PDF")
+        fo.pack(fill="x")
+        self.dst = tk.StringVar()
+        ttk.Entry(fo, textvariable=self.dst, width=34).grid(row=0, column=0, padx=6, pady=6)
+        ttk.Button(fo, text="Save as...", command=self.pick_dst).grid(row=0, column=1, padx=4)
+        self.security = SecurityFrame(right)
+        self.security.pack(fill="x", pady=8)
+        ttk.Button(right, text="Create PDF", command=self.run).pack(pady=4, ipadx=16, ipady=4)
+
+    # --- list handling
+    def refresh(self, select=None):
+        self.tv.delete(*self.tv.get_children())
+        for i, r in enumerate(self.rows):
+            self.tv.insert("", "end", iid=str(i), values=(i + 1, os.path.basename(r["path"]), r["pages"], self._rule(r)))
+        if select is not None and 0 <= select < len(self.rows):
+            self.tv.selection_set(str(select))
+        self.update_summary()
+
+    @staticmethod
+    def _rule(r):
+        return "-" if not r["remove"] else "%s %s" % (r.get("mode", "remove"), r["remove"])
+
+    def _sel(self):
+        sel = self.tv.selection()
+        return int(sel[0]) if sel else None
+
+    def add(self):
+        for p in choose_pdfs():
+            try:
+                n = eng.page_count(p)
+            except Exception as e:
+                messagebox.showwarning("PDF", "%s\n%s" % (os.path.basename(p), e))
+                continue
+            self.rows.append({"path": p, "pages": n, "remove": "", "mode": "remove"})
+        if self.rows and not self.dst.get():
+            self.dst.set(os.path.splitext(self.rows[0]["path"])[0] + "_merged.pdf")
+        self.refresh()
+
+    def move(self, delta):
+        i = self._sel()
+        if i is None or not 0 <= i + delta < len(self.rows):
+            return
+        self.rows[i], self.rows[i + delta] = self.rows[i + delta], self.rows[i]
+        self.refresh(select=i + delta)
+
+    def remove(self):
+        i = self._sel()
+        if i is not None:
+            del self.rows[i]
+            self.refresh()
+
+    def clear(self):
+        self.rows = []
+        self.refresh()
+
+    def on_select(self, *a):
+        i = self._sel()
+        if i is not None:
+            self.sel_rm.set(self.rows[i]["remove"])
+            self.sel_mode.set(self.rows[i].get("mode", "remove"))
+
+    def apply_sel(self):
+        i = self._sel()
+        if i is None:
+            messagebox.showinfo("Merge_Edit", "Select a file in the list first.")
+            return
+        try:
+            eng.parse_removal(self.sel_rm.get(), self.rows[i]["pages"])
+        except ValueError as e:
+            messagebox.showwarning("Merge_Edit", str(e))
+            return
+        self.rows[i]["remove"] = self.sel_rm.get().strip()
+        self.rows[i]["mode"] = self.sel_mode.get()
+        self.refresh(select=i)
+
+    def apply_all(self):
+        skipped = []
+        for r in self.rows:
+            try:
+                eng.parse_removal(self.sel_rm.get(), r["pages"])
+                r["remove"] = self.sel_rm.get().strip()
+                r["mode"] = self.sel_mode.get()
+            except ValueError:
+                skipped.append(os.path.basename(r["path"]))
+        self.refresh(select=self._sel())
+        if skipped:
+            messagebox.showinfo("Merge_Edit", "Not applied (page numbers outside the file):\n" + "\n".join(skipped))
+
+    def update_summary(self):
+        try:
+            total = sum(r["pages"] for r in self.rows)
+            kept = sum(r["pages"] - len(eng.pages_to_drop(r["remove"], r.get("mode", "remove"), r["pages"])) for r in self.rows)
+            out = kept - len(eng.pages_to_drop(self.final_rm.get(), self.final_mode.get(), kept))
+            self.summary.configure(text="Pages in: %d   ->   pages out: %d" % (total, out))
+        except ValueError as e:
+            self.summary.configure(text="Check page entries: %s" % e)
+
+    def pick_dst(self):
+        p = filedialog.asksaveasfilename(defaultextension=".pdf", filetypes=[("PDF files", "*.pdf")])
+        if p:
+            self.dst.set(p)
+
+    def run(self):
+        try:
+            if not self.rows:
+                raise ValueError("Add at least one PDF.")
+            dst = self.dst.get().strip()
+            if not dst:
+                raise ValueError("Choose where to save the output PDF.")
+            overwrite = False
+            if os.path.exists(dst):
+                if not messagebox.askyesno("File exists", "Overwrite?\n" + dst):
+                    return
+                overwrite = True
+            info = eng.merge_edit([(r["path"], r["remove"], r.get("mode", "remove")) for r in self.rows], dst,
+                                  self.final_rm.get(), self.security.get(), overwrite, self.final_mode.get())
+            self.log.write("OK  %s" % dst)
+            self.log.write("%d file(s), %d pages in, %d pages out" % (info["files"], info["input_pages"], info["output_pages"]))
+            if info["owner_password"]:
+                self.log.write("Owner password: " + info["owner_password"])
+        except Exception as e:
+            messagebox.showwarning("Merge_Edit", str(e))
+
+
+# --------------------------------------------------------------------------
+# Tab 6: About
+# --------------------------------------------------------------------------
+class AboutTab(ttk.Frame):
+    def __init__(self, master, app):
+        super().__init__(master)
+        left = ttk.Frame(self)
+        left.pack(side="left", anchor="n", padx=28, pady=22)
+        self._photo = load_photo(280)
+        if self._photo:
+            tk.Label(left, image=self._photo).pack()
+        right = ttk.Frame(self)
+        right.pack(side="left", fill="both", expand=True, padx=10, pady=22)
+        tk.Label(right, text="e-Stamp", font=("Segoe UI", 28, "bold"), fg="#1F4E79").pack(anchor="w")
+        ttk.Label(right, text="GMP document stamping and sequence numbering").pack(anchor="w")
+        tk.Label(right, text=CAPTION, font=("Segoe UI", 11, "italic"), fg="#1F2D3D").pack(anchor="w", pady=(12, 12))
+        grid = ttk.Frame(right)
+        grid.pack(anchor="w")
+        for r, (k, v) in enumerate((("Version", eng.APP_VERSION), ("Python", platform.python_version()),
+                                    ("Stamps folder", eng.STAMP_DIR),
+                                    ("Error log", os.path.join(eng.APP_DIR, "estamp_error.log")),
+                                    ("Licence", "MIT"))):
+            ttk.Label(grid, text=k + ":", foreground="#55606c").grid(row=r, column=0, sticky="ne", padx=(0, 8), pady=1)
+            ttk.Label(grid, text=v, wraplength=520, justify="left").grid(row=r, column=1, sticky="w", pady=1)
+        tk.Label(right, justify="left", anchor="w", wraplength=560, text=(
+            "What you can do\n"
+            "  - Design and save stamps, or import a scan of your physical stamp\n"
+            "  - Stamp one or many PDFs: all pages, fixed or free position, any size\n"
+            "  - Number workbook copies (0001/26 ...) one by one or in batches,\n"
+            "    each workbook with its own numbers\n"
+            "  - Merge PDFs and remove or keep pages (odd, even, ranges)\n"
+            "  - Printable or non-printable output. Original files are never changed.")).pack(anchor="w", pady=14)
+        bt = ttk.Frame(right)
+        bt.pack(anchor="w")
+        ttk.Button(bt, text="Open user manual (PDF)", command=lambda: open_path(MANUAL)).pack(side="left", padx=(0, 8))
+        ttk.Button(bt, text="Open stamps folder", command=lambda: open_path(eng.STAMP_DIR)).pack(side="left")
 
 
 # --------------------------------------------------------------------------
@@ -831,13 +1155,25 @@ class App(tk.Tk):
         self.doc = DocTab(nb, self)
         self.seq = SeqTab(nb, self)
         self.batch = BatchTab(nb, self)
+        self.merge = MergeTab(nb, self)
+        self.about = AboutTab(nb, self)
         nb.add(self.designer, text="  Stamp_Designer  ")
         nb.add(self.doc, text="  Stamp_Doc  ")
         nb.add(self.seq, text="  Sequences  ")
         nb.add(self.batch, text="  Batch Sequences  ")
+        nb.add(self.merge, text="  Merge_Edit  ")
+        nb.add(self.about, text="  About  ")
 
     def stamps_changed(self):
         self.doc.refresh_stamps()
+
+    def report_callback_exception(self, exc, val, tb):
+        """Show errors in a box and save them (a windowed .exe has no console to print to)."""
+        log_error("".join(traceback.format_exception(exc, val, tb)))
+        try:
+            messagebox.showerror("e-Stamp error", "%s\n\nDetails were saved in estamp_error.log" % val)
+        except Exception:
+            pass
 
 
 def show_splash(root, on_done, ms=3000):
@@ -858,10 +1194,14 @@ def show_splash(root, on_done, ms=3000):
 
 
 def main():
-    app = App()
-    app.withdraw()
-    show_splash(app, app.deiconify)
-    app.mainloop()
+    try:
+        app = App()
+        app.withdraw()
+        show_splash(app, app.deiconify)
+        app.mainloop()
+    except Exception:
+        log_error(traceback.format_exc())
+        raise
 
 
 if __name__ == "__main__":
