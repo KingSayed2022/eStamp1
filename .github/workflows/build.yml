@@ -1,13 +1,11 @@
-name: Build EXE
+name: Build Windows exe
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
 
@@ -15,14 +13,25 @@ jobs:
         with:
           python-version: '3.8'
 
-      - name: Install dependencies
-        run: pip install -r requirements.txt pyinstaller
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install pypdf==4.3.1 reportlab==4.2.5 Pillow==9.5.0 pypdfium2==4.30.0 pyinstaller==5.13.2
 
-      - name: Build EXE
-        run: pyinstaller --onefile --noconsole --name eStamp --add-data "assets;assets" estamp_app.py
+      - name: Self test
+        run: python selftest.py
 
-      - name: Upload EXE
-        uses: actions/upload-artifact@v4
+      - name: Build
+        run: pyinstaller --noconfirm --windowed --onedir --name e-Stamp --collect-submodules pypdf --collect-submodules reportlab --collect-data reportlab --collect-all pypdfium2 --collect-all pypdfium2_raw estamp_app.py
+
+      - name: Add assets and manual
+        run: |
+          Copy-Item -Recurse assets dist/e-Stamp/assets
+          New-Item -ItemType Directory dist/e-Stamp/docs | Out-Null
+          Copy-Item docs/*.pdf dist/e-Stamp/docs
+
+      - uses: actions/upload-artifact@v4
         with:
-          name: eStamp-exe
-          path: dist/eStamp.exe
+          name: e-Stamp-windows
+          path: dist/e-Stamp
+          retention-days: 30
