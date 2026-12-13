@@ -14,6 +14,8 @@ All libraries are free (pypdf = BSD, reportlab = BSD, Pillow = HPND).
 - **Sequences** - one workbook PDF, start number, number of sets (end number is calculated), prefix / digits / suffix format, 6 positions. All sets are combined in one PDF.
 - **Batch Sequences** - many workbook PDFs, each numbered independently with its own start and end number (for example A 0001/26-0005/26, B 0003/26-0007/26, C 0001/26-0010/26), one output per file, optional combined PDF.
 - **Merge_Edit** - add any number of PDFs, reorder them and merge into one. For each file (and again for the merged result) choose **Remove these pages** or **Keep only these pages**, then type the pages: specific (`2,5-7`), ranges (`3-end`), `odd` or `even`. One file only = just remove or keep pages. Originals are never changed.
+- **Redact** - open a PDF, drag black boxes on the page (or find every occurrence of a word) and save. Redacted pages are redrawn as pictures, so the hidden text is gone for good. Optional OCR keeps them searchable. Needs `pypdfium2` (in requirements.txt).
+- **OCR_Scan** - scanned PDFs and pictures (JPG, PNG, TIFF, BMP) become searchable PDFs and/or text files. Needs the free **Tesseract** program (below).
 - **About** - version, developer, and buttons that open the user manual (`docs/e-Stamp_User_Manual.pdf`) and the stamps folder.
 
 ## Notes
@@ -34,3 +36,9 @@ All libraries are free (pypdf = BSD, reportlab = BSD, Pillow = HPND).
 
 ## Errors
 If something goes wrong the program shows a message and writes details to `estamp_error.log` next to the program. Send that file when reporting a problem.
+
+## Tesseract (for OCR_Scan and "keep searchable" in Redact)
+1. Install Tesseract for Windows (free): https://github.com/UB-Mannheim/tesseract/wiki - tick the languages you need.
+2. In e-Stamp open **OCR_Scan** and press **Check Tesseract**. If it is not found, use **Browse...** to select `tesseract.exe` (usually `C:\Program Files\Tesseract-OCR`).
+3. Portable option: copy the installed Tesseract-OCR folder into a folder called `tesseract` next to e-Stamp.
+4. On Windows 7, if Tesseract will not start, try an older Tesseract 5 installer, or do the OCR step on a newer PC.

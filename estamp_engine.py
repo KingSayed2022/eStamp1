@@ -24,7 +24,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 from pypdf import PdfReader, PdfWriter, Transformation
 
 APP_NAME = "e-Stamp"
-APP_VERSION = "0.2 (prototype)"
+APP_VERSION = "0.3 (prototype)"
 MM = 72.0 / 25.4  # points per millimetre
 
 if getattr(sys, "frozen", False):

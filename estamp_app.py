@@ -1,6 +1,6 @@
 """
 e-Stamp  -  desktop prototype (Tkinter, Python 3.8 for Windows 7 and later).
-Tabs: Stamp_Designer | Stamp_Doc | Sequences | Batch Sequences | Merge_Edit | About
+Tabs: Stamp_Designer | Stamp_Doc | Sequences | Batch Sequences | Merge_Edit | Redact | OCR_Scan | About
 """
 import os
 import getpass
@@ -14,6 +14,7 @@ from tkinter import ttk, filedialog, messagebox, colorchooser, simpledialog
 from PIL import Image, ImageOps, ImageTk
 
 import estamp_engine as eng
+import estamp_extra as X
 
 APP_TITLE = "e-Stamp  (prototype)"
 CAPTION = "Developed by Sayed Mahaboob Subhani- Senior Pharmaceutical professional"
@@ -1094,7 +1095,404 @@ class MergeTab(ttk.Frame):
 
 
 # --------------------------------------------------------------------------
-# Tab 6: About
+# Tab 6: Redact
+# --------------------------------------------------------------------------
+class RedactTab(ttk.Frame):
+    """Black out areas or words for good (the page is redrawn as a picture)."""
+
+    def __init__(self, master, app):
+        super().__init__(master)
+        self.app = app
+        self.path, self.doc, self.page, self.n = "", None, 0, 0
+        self.boxes, self.flat, self.last = {}, [], None
+        self.dw = self.dh = 0
+        self.tmp = None
+        self._img = None
+        self.x0 = self.y0 = 0
+
+        left = ttk.Frame(self)
+        left.pack(side="left", fill="both", expand=True, padx=8, pady=8)
+        top = ttk.Frame(left)
+        top.pack(fill="x")
+        self.src = tk.StringVar()
+        ttk.Entry(top, textvariable=self.src, width=46).pack(side="left")
+        ttk.Button(top, text="Open PDF...", command=self.pick).pack(side="left", padx=4)
+        nav = ttk.Frame(left)
+        nav.pack(fill="x", pady=4)
+        ttk.Button(nav, text="< Prev", command=lambda: self.goto(self.page - 1)).pack(side="left")
+        self.page_lbl = ttk.Label(nav, text="No file open", width=18, anchor="center")
+        self.page_lbl.pack(side="left", padx=6)
+        ttk.Button(nav, text="Next >", command=lambda: self.goto(self.page + 1)).pack(side="left")
+        ttk.Label(nav, text="Go to page").pack(side="left", padx=(14, 4))
+        self.go_var = tk.StringVar()
+        e = ttk.Entry(nav, textvariable=self.go_var, width=5)
+        e.pack(side="left")
+        e.bind("<Return>", lambda ev: self.goto(int(to_float(self.go_var.get(), 1)) - 1))
+        self.cv = tk.Canvas(left, width=500, height=540, bg="#d9dee5", highlightthickness=1, highlightbackground="#888", cursor="crosshair")
+        self.cv.pack(anchor="nw")
+        self.cv.bind("<ButtonPress-1>", self.on_press)
+        self.cv.bind("<B1-Motion>", self.on_drag)
+        self.cv.bind("<ButtonRelease-1>", self.on_release)
+
+        right = ttk.Frame(self)
+        right.pack(side="left", fill="y", padx=8, pady=8)
+        f1 = ttk.LabelFrame(right, text="1. Mark what to black out")
+        f1.pack(fill="x")
+        ttk.Label(f1, text="Drag with the mouse on the page to draw a box.", foreground="#666").pack(anchor="w", padx=6, pady=(4, 2))
+        self.lb = tk.Listbox(f1, height=6, width=44, exportselection=False)
+        self.lb.pack(padx=6, pady=2)
+        b1 = ttk.Frame(f1)
+        b1.pack(anchor="w", padx=6, pady=2)
+        ttk.Button(b1, text="Delete selected", command=self.delete_sel).pack(side="left", padx=(0, 4))
+        ttk.Button(b1, text="Clear this page", command=self.clear_page).pack(side="left", padx=(0, 4))
+        ttk.Button(b1, text="Clear all", command=self.clear_all).pack(side="left")
+        ttk.Button(f1, text="Copy last box to all pages", command=self.copy_last).pack(anchor="w", padx=6, pady=(2, 6))
+        f2 = ttk.LabelFrame(right, text="2. Or find words (every page)")
+        f2.pack(fill="x", pady=8)
+        self.find_var = tk.StringVar()
+        self.case = tk.BooleanVar(value=False)
+        r = ttk.Frame(f2)
+        r.pack(anchor="w", padx=6, pady=(6, 2))
+        ttk.Entry(r, textvariable=self.find_var, width=28).pack(side="left")
+        ttk.Button(r, text="Mark all", command=self.find).pack(side="left", padx=4)
+        ttk.Checkbutton(f2, text="Match upper/lower case", variable=self.case).pack(anchor="w", padx=6)
+        self.find_lbl = ttk.Label(f2, text="Works on PDFs that contain real text. For scans, draw boxes.", foreground="#666", wraplength=330)
+        self.find_lbl.pack(anchor="w", padx=6, pady=(2, 6))
+        f3 = ttk.LabelFrame(right, text="3. Save")
+        f3.pack(fill="x")
+        self.dpi = tk.StringVar(value="200")
+        self.strip = tk.BooleanVar(value=True)
+        self.use_ocr = tk.BooleanVar(value=False)
+        r2 = ttk.Frame(f3)
+        r2.pack(anchor="w", padx=6, pady=(6, 2))
+        ttk.Label(r2, text="Picture quality (dpi)").pack(side="left")
+        ttk.Combobox(r2, textvariable=self.dpi, values=["150", "200", "300"], state="readonly", width=6).pack(side="left", padx=6)
+        ttk.Checkbutton(f3, text="Remove document properties (author, title...)", variable=self.strip).pack(anchor="w", padx=6)
+        ttk.Checkbutton(f3, text="Keep redacted pages searchable (OCR, needs Tesseract)", variable=self.use_ocr).pack(anchor="w", padx=6)
+        self.dst = tk.StringVar()
+        r3 = ttk.Frame(f3)
+        r3.pack(anchor="w", padx=6, pady=6)
+        ttk.Entry(r3, textvariable=self.dst, width=34).pack(side="left")
+        ttk.Button(r3, text="Save as...", command=self.pick_dst).pack(side="left", padx=4)
+        ttk.Button(right, text="Create redacted PDF", command=self.run).pack(pady=8, ipadx=12, ipady=3)
+        self.log = LogBox(right, height=5)
+        self.log.pack(fill="both", expand=True)
+
+    # --- file and page
+    def pick(self):
+        p = choose_pdfs(False)
+        if p:
+            self.load(p)
+
+    def load(self, p):
+        try:
+            doc = X.open_pdfium(p)
+        except Exception as e:
+            messagebox.showwarning("Redact", str(e))
+            return
+        if self.doc is not None:
+            X._close(self.doc)
+        self.doc, self.path, self.n, self.page = doc, p, len(doc), 0
+        self.src.set(p)
+        self.dst.set(os.path.splitext(p)[0] + "_redacted.pdf")
+        self.boxes, self.last = {}, None
+        self.refresh_all()
+
+    def goto(self, i):
+        if self.doc is not None and 0 <= i < self.n:
+            self.page = i
+            self.refresh_all()
+
+    def refresh_all(self):
+        self.lb.delete(0, "end")
+        self.flat = []
+        for pg in sorted(self.boxes):
+            for j, b in enumerate(self.boxes[pg]):
+                self.flat.append((pg, j))
+                self.lb.insert("end", "Page %d  box %d   (%d%%,%d%%) to (%d%%,%d%%)" % (
+                    pg + 1, j + 1, b[0] * 100, b[1] * 100, b[2] * 100, b[3] * 100))
+        self.cv.delete("all")
+        if self.doc is None:
+            self.page_lbl.configure(text="No file open")
+            return
+        try:
+            img = X.render_preview(self.doc, self.page, 500, 540)
+        except Exception as e:
+            messagebox.showwarning("Redact", str(e))
+            return
+        self.dw, self.dh = img.size
+        self._img = ImageTk.PhotoImage(img)
+        self.cv.configure(width=self.dw, height=self.dh)
+        self.cv.create_image(0, 0, image=self._img, anchor="nw")
+        for b in self.boxes.get(self.page, []):
+            self.cv.create_rectangle(b[0] * self.dw, b[1] * self.dh, b[2] * self.dw, b[3] * self.dh,
+                                     fill="#000000", stipple="gray50", outline="#cc0000", width=2)
+        self.page_lbl.configure(text="Page %d of %d" % (self.page + 1, self.n))
+
+    # --- drawing boxes
+    def _clamp(self, x, y):
+        return min(max(x, 0), self.dw), min(max(y, 0), self.dh)
+
+    def on_press(self, ev):
+        if self.doc is None:
+            return
+        self.x0, self.y0 = self._clamp(ev.x, ev.y)
+        self.tmp = self.cv.create_rectangle(self.x0, self.y0, self.x0, self.y0, outline="#cc0000", width=2, dash=(4, 2))
+
+    def on_drag(self, ev):
+        if self.tmp is None:
+            return
+        x, y = self._clamp(ev.x, ev.y)
+        self.cv.coords(self.tmp, self.x0, self.y0, x, y)
+
+    def on_release(self, ev):
+        if self.tmp is None:
+            return
+        x, y = self._clamp(ev.x, ev.y)
+        self.cv.delete(self.tmp)
+        self.tmp = None
+        if abs(x - self.x0) < 5 or abs(y - self.y0) < 5:
+            return
+        box = (min(x, self.x0) / self.dw, min(y, self.y0) / self.dh, max(x, self.x0) / self.dw, max(y, self.y0) / self.dh)
+        self.boxes.setdefault(self.page, []).append(box)
+        self.last = (self.page, box)
+        self.refresh_all()
+
+    def delete_sel(self):
+        sel = self.lb.curselection()
+        if sel:
+            pg, j = self.flat[sel[0]]
+            del self.boxes[pg][j]
+            if not self.boxes[pg]:
+                del self.boxes[pg]
+            self.refresh_all()
+
+    def clear_page(self):
+        self.boxes.pop(self.page, None)
+        self.refresh_all()
+
+    def clear_all(self):
+        self.boxes, self.last = {}, None
+        self.refresh_all()
+
+    def copy_last(self):
+        if not self.last or self.doc is None:
+            messagebox.showinfo("Redact", "Draw a box first.")
+            return
+        for pg in range(self.n):
+            lst = self.boxes.setdefault(pg, [])
+            if self.last[1] not in lst:
+                lst.append(self.last[1])
+        self.refresh_all()
+
+    def find(self):
+        if self.doc is None:
+            messagebox.showinfo("Redact", "Open a PDF first.")
+            return
+        word = self.find_var.get().strip()
+        if not word:
+            return
+        try:
+            hits = X.find_text_boxes(self.doc, word, self.case.get())
+        except Exception as e:
+            messagebox.showwarning("Redact", "Search failed: %s" % e)
+            return
+        total = 0
+        for pg, lst in hits.items():
+            cur = self.boxes.setdefault(pg, [])
+            for b in lst:
+                if b not in cur:
+                    cur.append(b)
+                    total += 1
+        self.find_lbl.configure(text="Marked %d place(s) on %d page(s). Check them on the pages." % (total, len(hits))
+                                if total else "Not found. (Scanned pages have no text - draw boxes instead.)")
+        self.refresh_all()
+
+    # --- save
+    def pick_dst(self):
+        p = filedialog.asksaveasfilename(defaultextension=".pdf", filetypes=[("PDF files", "*.pdf")])
+        if p:
+            self.dst.set(p)
+
+    def run(self):
+        try:
+            if not self.path:
+                raise ValueError("Open a PDF first.")
+            if not self.boxes:
+                raise ValueError("Mark at least one area or word first.")
+            dst = self.dst.get().strip()
+            if not dst:
+                raise ValueError("Choose the output file.")
+            overwrite = False
+            if os.path.exists(dst):
+                if not messagebox.askyesno("File exists", "Overwrite?\n" + dst):
+                    return
+                overwrite = True
+            ocr = None
+            if self.use_ocr.get():
+                exe = X.find_tesseract(self.app.tess_var.get())
+                if not exe:
+                    raise ValueError("OCR needs Tesseract. Open the OCR_Scan tab and press 'Check Tesseract', or untick this option.")
+                ocr = {"exe": exe, "lang": self.app.lang_var.get() or "eng"}
+            info = X.redact_pdf(self.path, dst, self.boxes, int(self.dpi.get()), self.strip.get(), ocr, None, overwrite)
+            self.log.write("OK  %s" % dst)
+            self.log.write("%d area(s) on %d page(s) blacked out%s" % (info["areas"], info["pages_redacted"],
+                           " (pages kept searchable)" if info["ocr"] else ""))
+            self.log.write("Open the new file and check every redaction before you share it.")
+        except Exception as e:
+            messagebox.showwarning("Redact", str(e))
+
+
+# --------------------------------------------------------------------------
+# Tab 7: OCR_Scan
+# --------------------------------------------------------------------------
+class OcrTab(ttk.Frame):
+    """Scanned PDF or pictures -> searchable PDF and/or text file (uses the free Tesseract)."""
+
+    def __init__(self, master, app):
+        super().__init__(master)
+        self.app, self.files = app, []
+        left = ttk.Frame(self)
+        left.pack(side="left", fill="both", expand=True, padx=8, pady=8)
+        right = ttk.Frame(self)
+        right.pack(side="left", fill="y", padx=8, pady=8)
+
+        fr = ttk.LabelFrame(left, text="1. Scanned PDFs or pictures (JPG, PNG, TIFF, BMP)")
+        fr.pack(fill="both", expand=True)
+        self.lb = tk.Listbox(fr, height=10, selectmode="extended")
+        self.lb.pack(fill="both", expand=True, padx=6, pady=6)
+        bt = ttk.Frame(fr)
+        bt.pack(fill="x", padx=6, pady=(0, 6))
+        ttk.Button(bt, text="Add files...", command=self.add).pack(side="left")
+        ttk.Button(bt, text="Remove selected", command=self.remove).pack(side="left", padx=4)
+        ttk.Button(bt, text="Clear", command=self.clear).pack(side="left")
+        self.progress = ttk.Label(left, text="", foreground="#003366")
+        self.progress.pack(anchor="w", pady=(8, 2))
+        self.log = LogBox(left, height=8)
+        self.log.pack(fill="both", expand=True)
+
+        ft = ttk.LabelFrame(right, text="2. Tesseract (free OCR program)")
+        ft.pack(fill="x")
+        r = ttk.Frame(ft)
+        r.pack(anchor="w", padx=6, pady=(6, 2))
+        ttk.Entry(r, textvariable=app.tess_var, width=34).pack(side="left")
+        ttk.Button(r, text="Browse...", command=self.browse_tess).pack(side="left", padx=4)
+        ttk.Button(ft, text="Check Tesseract", command=self.check).pack(anchor="w", padx=6, pady=2)
+        self.status = ttk.Label(ft, text="Not checked yet.", wraplength=340, foreground="#666")
+        self.status.pack(anchor="w", padx=6, pady=(0, 6))
+        fo = ttk.LabelFrame(right, text="3. Options")
+        fo.pack(fill="x", pady=8)
+        self.dpi = tk.StringVar(value="300")
+        self.make_pdf, self.make_txt, self.skip = tk.BooleanVar(value=True), tk.BooleanVar(value=False), tk.BooleanVar(value=True)
+        g = ttk.Frame(fo)
+        g.pack(anchor="w", padx=6, pady=(6, 2))
+        ttk.Label(g, text="Language").grid(row=0, column=0, sticky="e", padx=(0, 6))
+        self.lang_cb = ttk.Combobox(g, textvariable=app.lang_var, values=["eng"], width=14)
+        self.lang_cb.grid(row=0, column=1, sticky="w")
+        ttk.Label(g, text="Scan quality (dpi)").grid(row=1, column=0, sticky="e", padx=(0, 6), pady=3)
+        ttk.Combobox(g, textvariable=self.dpi, values=["200", "300", "400"], state="readonly", width=6).grid(row=1, column=1, sticky="w")
+        ttk.Checkbutton(fo, text="Create searchable PDF", variable=self.make_pdf).pack(anchor="w", padx=6)
+        ttk.Checkbutton(fo, text="Also create text file (.txt)", variable=self.make_txt).pack(anchor="w", padx=6)
+        ttk.Checkbutton(fo, text="Skip pages that already contain text", variable=self.skip).pack(anchor="w", padx=6, pady=(0, 6))
+        fs = ttk.LabelFrame(right, text="4. Save location")
+        fs.pack(fill="x")
+        self.out_dir, self.suffix = tk.StringVar(), tk.StringVar(value="_ocr")
+        ttk.Entry(fs, textvariable=self.out_dir, width=30).grid(row=0, column=0, padx=6, pady=4)
+        ttk.Button(fs, text="Browse...", command=lambda: self.out_dir.set(filedialog.askdirectory() or self.out_dir.get())).grid(row=0, column=1)
+        ttk.Label(fs, text="Blank folder = same folder as the original", foreground="#666").grid(row=1, column=0, columnspan=2, sticky="w", padx=6)
+        ttk.Label(fs, text="Name suffix").grid(row=2, column=0, sticky="e", padx=6, pady=4)
+        ttk.Entry(fs, textvariable=self.suffix, width=12).grid(row=2, column=1, sticky="w")
+        self.security = SecurityFrame(right)
+        self.security.pack(fill="x", pady=8)
+        ttk.Button(right, text="Start OCR", command=self.run).pack(pady=4, ipadx=16, ipady=4)
+
+    def add(self):
+        for p in filedialog.askopenfilenames(title="Select scanned PDFs or pictures",
+                                             filetypes=[("PDF and pictures", "*.pdf *.png *.jpg *.jpeg *.tif *.tiff *.bmp")]):
+            if p not in self.files:
+                self.files.append(p)
+                self.lb.insert("end", p)
+
+    def remove(self):
+        for i in reversed(self.lb.curselection()):
+            self.lb.delete(i)
+            del self.files[i]
+
+    def clear(self):
+        self.lb.delete(0, "end")
+        self.files = []
+
+    def browse_tess(self):
+        p = filedialog.askopenfilename(title="Find tesseract.exe", filetypes=[("Tesseract", "tesseract.exe"), ("All files", "*.*")])
+        if p:
+            self.app.tess_var.set(p)
+            self.check()
+
+    def check(self):
+        exe = X.find_tesseract(self.app.tess_var.get())
+        if not exe:
+            self.status.configure(text="Tesseract was not found. Install it (see the user manual, section OCR_Scan), then press Check again, or use Browse to find tesseract.exe.")
+            return None
+        try:
+            ver, langs = X.tesseract_info(exe)
+        except RuntimeError as e:
+            self.status.configure(text=str(e))
+            return None
+        self.app.tess_var.set(exe)
+        self.lang_cb.configure(values=langs)
+        if self.app.lang_var.get().split("+")[0] not in langs:
+            self.app.lang_var.set(langs[0])
+        self.status.configure(text="OK: %s.  Languages installed: %s" % (ver, ", ".join(langs)))
+        X.save_settings({"tesseract": exe, "lang": self.app.lang_var.get()})
+        return exe
+
+    def run(self):
+        try:
+            if not self.files:
+                raise ValueError("Add at least one file.")
+            exe = self.check()
+            if not exe:
+                raise ValueError("Tesseract is needed for OCR. See the message under 'Check Tesseract'.")
+            lang = self.app.lang_var.get().strip() or "eng"
+            X.save_settings({"tesseract": exe, "lang": lang})
+            done = 0
+            for src in self.files:
+                out_dir = self.out_dir.get().strip() or os.path.dirname(src)
+                dst = os.path.join(out_dir, os.path.splitext(os.path.basename(src))[0] + self.suffix.get() + ".pdf")
+                paths = [dst] if self.make_pdf.get() else [os.path.splitext(dst)[0] + ".txt"]
+                if self.make_pdf.get() and self.make_txt.get():
+                    paths.append(os.path.splitext(dst)[0] + ".txt")
+                overwrite = False
+                if any(os.path.exists(p) for p in paths):
+                    if not messagebox.askyesno("File exists", "Overwrite?\n" + "\n".join(paths)):
+                        self.log.write("Skipped: " + os.path.basename(src))
+                        continue
+                    overwrite = True
+                name = os.path.basename(src)
+
+                def prog(i, n, name=name):
+                    self.progress.configure(text="%s: page %d of %d" % (name, min(i + 1, n), n))
+                    self.progress.update_idletasks()
+
+                try:
+                    info = X.ocr_file(exe, src, dst, lang, int(self.dpi.get()), self.make_pdf.get(), self.make_txt.get(),
+                                      self.skip.get(), self.security.get(), overwrite, prog)
+                    outs = ", ".join(os.path.basename(p) for p in (info["pdf"], info["txt"]) if p)
+                    msg = "OK  %s  (%d pages, %d read by OCR)" % (outs, info["pages"], info["ocr_pages"])
+                    if info["owner_password"]:
+                        msg += "  owner password: " + info["owner_password"]
+                    self.log.write(msg)
+                    done += 1
+                except Exception as e:
+                    self.log.write("FAILED  %s : %s" % (name, e))
+            self.progress.configure(text="")
+            self.log.write("Finished: %d of %d file(s)." % (done, len(self.files)))
+        except Exception as e:
+            messagebox.showwarning("OCR_Scan", str(e))
+
+
+# --------------------------------------------------------------------------
+# Tab 8: About
 # --------------------------------------------------------------------------
 class AboutTab(ttk.Frame):
     def __init__(self, master, app):
@@ -1124,6 +1522,8 @@ class AboutTab(ttk.Frame):
             "  - Number workbook copies (0001/26 ...) one by one or in batches,\n"
             "    each workbook with its own numbers\n"
             "  - Merge PDFs and remove or keep pages (odd, even, ranges)\n"
+            "  - Black out confidential areas or words for good (redaction)\n"
+            "  - Read scanned pages with OCR into searchable PDFs or text files\n"
             "  - Printable or non-printable output. Original files are never changed.")).pack(anchor="w", pady=14)
         bt = ttk.Frame(right)
         bt.pack(anchor="w")
@@ -1141,6 +1541,9 @@ class App(tk.Tk):
         self.geometry("1020x700")
         self.minsize(960, 640)
         eng.ensure_default_stamps()
+        cfg = X.load_settings()
+        self.tess_var = tk.StringVar(value=X.find_tesseract(cfg.get("tesseract", "")))
+        self.lang_var = tk.StringVar(value=cfg.get("lang", "eng"))
 
         banner = tk.Frame(self, bg="#EEF2F7", highlightthickness=1, highlightbackground="#C8D0DA")
         banner.pack(side="bottom", fill="x")
@@ -1156,12 +1559,16 @@ class App(tk.Tk):
         self.seq = SeqTab(nb, self)
         self.batch = BatchTab(nb, self)
         self.merge = MergeTab(nb, self)
+        self.redact = RedactTab(nb, self)
+        self.ocr = OcrTab(nb, self)
         self.about = AboutTab(nb, self)
         nb.add(self.designer, text="  Stamp_Designer  ")
         nb.add(self.doc, text="  Stamp_Doc  ")
         nb.add(self.seq, text="  Sequences  ")
         nb.add(self.batch, text="  Batch Sequences  ")
         nb.add(self.merge, text="  Merge_Edit  ")
+        nb.add(self.redact, text="  Redact  ")
+        nb.add(self.ocr, text="  OCR_Scan  ")
         nb.add(self.about, text="  About  ")
 
     def stamps_changed(self):

@@ -21,8 +21,8 @@ ss = getSampleStyleSheet()
 def st(name, **kw):
     return ParagraphStyle(name, parent=ss["Normal"], **kw)
 BODY = st("B", fontName="Helvetica", fontSize=10, leading=14.5, spaceAfter=5)
-H1 = st("H1", fontName="Helvetica-Bold", fontSize=17, leading=21, textColor=BLUE, spaceBefore=6, spaceAfter=8)
-H2 = st("H2", fontName="Helvetica-Bold", fontSize=12, leading=15, textColor=BLUE, spaceBefore=9, spaceAfter=4)
+H1 = st("H1", fontName="Helvetica-Bold", fontSize=17, leading=21, textColor=BLUE, spaceBefore=6, spaceAfter=8, keepWithNext=1)
+H2 = st("H2", fontName="Helvetica-Bold", fontSize=12, leading=15, textColor=BLUE, spaceBefore=9, spaceAfter=4, keepWithNext=1)
 CELL = st("C", fontName="Helvetica", fontSize=9, leading=12)
 CELLB = st("CB", fontName="Helvetica-Bold", fontSize=9, leading=12, textColor=colors.white)
 NOTE = st("N", fontName="Helvetica", fontSize=9.5, leading=13.5, leftIndent=8, rightIndent=8, textColor=colors.HexColor("#3a4654"))
@@ -90,6 +90,8 @@ bullets(["<b>Stamp_Designer</b> - design stamps, or import a scan of your own ph
          "<b>Sequences</b> - make N numbered copies of a workbook (0001/26, 0002/26 ...) in one PDF.",
          "<b>Batch Sequences</b> - the same for many workbooks, each with its own number range.",
          "<b>Merge_Edit</b> - merge PDFs; remove or keep chosen, odd or even pages.",
+         "<b>Redact</b> - black out confidential areas or words permanently.",
+         "<b>OCR_Scan</b> - turn scanned pages into searchable PDFs or text files.",
          "<b>About</b> - version, developer, and shortcuts to this manual and the stamps folder."])
 note("Your original PDF files are never changed. Every result is saved as a new file in the folder you choose.", "Important")
 
@@ -104,12 +106,15 @@ steps(["Install <b>Python 3.8.x</b> from python.org (the last version that runs 
        "Open Command Prompt in the e-Stamp folder and run:  <font name='Courier'>pip install -r requirements.txt</font>",
        "Optional check:  <font name='Courier'>python selftest.py</font>",
        "Start the program with <b>run_estamp.bat</b>."])
+h2("OCR needs one more free program")
+p("The <b>OCR_Scan</b> tab (and the option to keep redacted pages searchable) uses <b>Tesseract</b>. See section 10 for how to install it. "
+  "Everything else works without it.")
 note("Windows 7 needs Service Pack 1 and the <i>Universal C Runtime</i> update (KB2999226) before Python 3.8 or the .exe will start. "
      "Windows 8, 10 and 11 need nothing extra. Windows 7 no longer receives security updates from Microsoft.", "Windows 7")
 
 # ---------------------------------------------------------------- 3
 h1("3. The screen")
-p("When e-Stamp starts, a splash screen shows the developer name for a few seconds. The main window then has six tabs. "
+p("When e-Stamp starts, a splash screen shows the developer name for a few seconds. The main window then has eight tabs. "
   "A small banner with the developer photo and name stays at the bottom of every tab.")
 table([["Tab", "Use it to"],
        ["Stamp_Designer", "Create, edit, save and delete stamps; import a scanned physical stamp."],
@@ -117,6 +122,8 @@ table([["Tab", "Use it to"],
        ["Sequences", "Make numbered sets of one PDF and join them into one PDF."],
        ["Batch Sequences", "Numbered sets for many PDFs, each with its own numbers."],
        ["Merge_Edit", "Join PDFs in a chosen order; remove or keep pages."],
+       ["Redact", "Black out areas or words for good before sharing a PDF."],
+       ["OCR_Scan", "Read scanned pages and make searchable PDFs / text files."],
        ["About", "Version, developer, open this manual or the stamps folder."]], [40, 130])
 
 # ---------------------------------------------------------------- 4
@@ -147,7 +154,7 @@ steps(["<b>Add PDFs...</b> (any number). Use <b>Remove selected</b> or <b>Clear<
        "Set <b>Size (%)</b>: 100 is the designed size, 150 is one and a half times bigger, 50 is half. Text and borders scale together.",
        "Choose the location (see below).",
        "Tick the optional text you want inside the stamp: <b>Date</b> (format %d-%m-%Y by default), <b>User name</b>, <b>Copy no.</b>",
-       "Choose <b>Printable copy</b> or <b>Non-printable</b> (section 10), and the <b>Save location</b> folder and <b>name suffix</b> (default _stamped). A blank folder means the same folder as the original.",
+       "Choose <b>Printable copy</b> or <b>Non-printable</b> (section 12), and the <b>Save location</b> folder and <b>name suffix</b> (default _stamped). A blank folder means the same folder as the original.",
        "Press <b>Stamp PDFs</b>. The log lists each result. One press stamps all listed files."])
 h2("Stamp location")
 table([["Choice", "How it works"],
@@ -205,26 +212,62 @@ table([["Type", "Meaning"],
 p("Page 1 is the first page of that file (or of the merged result). A blank rule changes nothing. Removing every page is refused.")
 note("<b>Remove</b> example: remove <i>even</i> from a 4-page file leaves pages 1 and 3. <b>Keep</b> example: keep <i>1-3</i> from a 6-page file leaves pages 1, 2 and 3.", "Examples")
 
-# ---------------------------------------------------------------- 9
-h1("9. A typical GMP workflow")
+# ---------------------------------------------------------------- 9 / 10
+h1("9. Redact")
+p("Use Redact to hide names, ID numbers, signatures or any other confidential content before a PDF is shared. "
+  "Redaction is <b>permanent</b>: each redacted page is redrawn as a picture with solid black boxes, so the hidden text cannot be copied, searched or recovered.")
+steps(["Press <b>Open PDF...</b>. The first page appears. Use <b>Prev</b>, <b>Next</b> or <b>Go to page</b> to move around.",
+       "<b>Draw boxes</b>: drag the mouse on the page over what must be hidden. Each box is added to the list. Use <b>Delete selected</b>, <b>Clear this page</b> or <b>Clear all</b> to correct mistakes.",
+       "<b>Copy last box to all pages</b> repeats the last box on every page - useful for a name or number in the same place on every page.",
+       "<b>Find words</b>: type a word or phrase and press <b>Mark all</b>. Boxes are added on every page where it occurs. This works on PDFs with real text; for scanned pages, draw boxes.",
+       "Choose the <b>picture quality</b> (150, 200 or 300 dpi). Keep <b>Remove document properties</b> ticked to drop author and title information.",
+       "Tick <b>Keep redacted pages searchable (OCR)</b> if you want the visible text on those pages to stay selectable (needs Tesseract). The black areas are applied first, so hidden words never reach the text layer.",
+       "Choose the output file with <b>Save as...</b> and press <b>Create redacted PDF</b>. Open the new file and check every redaction."])
+note("Pages you did not mark are copied unchanged and keep their text. Redacted pages lose their bookmarks, links and form fields. "
+     "Keep your original file; it is never changed.", "Remember")
+
+h1("10. OCR_Scan")
+p("OCR (optical character recognition) reads the text in a picture. e-Stamp turns scanned PDFs or pictures into <b>searchable PDFs</b> "
+  "(the page looks the same, with an invisible text layer you can search and copy) and/or plain <b>text files</b>.")
+h2("Install Tesseract (once)")
+steps(["Download the Windows installer of Tesseract (free) from <font name='Courier'>github.com/UB-Mannheim/tesseract/wiki</font> and install it. Tick the languages you need.",
+       "Open the <b>OCR_Scan</b> tab and press <b>Check Tesseract</b>. It shows the version and the installed languages.",
+       "If it says not found, press <b>Browse...</b> and select <b>tesseract.exe</b> (usually in C:\\Program Files\\Tesseract-OCR).",
+       "Portable option: copy the Tesseract-OCR folder into a folder named <b>tesseract</b> next to e-Stamp."])
+note("On Windows 7, if Tesseract will not start, try an older Tesseract 5 installer, or run the OCR step on a newer PC. "
+     "The result is an ordinary PDF that opens anywhere.", "Windows 7")
+h2("Use it")
+steps(["<b>Add files...</b>: scanned PDFs or pictures (JPG, PNG, TIFF, BMP). Multi-page TIFF files are read page by page.",
+       "Choose the <b>Language</b>. Use <font name='Courier'>eng</font> for English, or join languages with a plus sign, for example <font name='Courier'>eng+hin</font> (every language must be installed).",
+       "Choose the <b>Scan quality (dpi)</b>: 300 is a good choice; 400 can help with small print but is slower.",
+       "Tick <b>Create searchable PDF</b> and/or <b>Also create text file</b>. Leave <b>Skip pages that already contain text</b> ticked so good pages are not redone.",
+       "Choose the save location and name suffix (default _ocr), and the security option. Press <b>Start OCR</b>. The progress shows the page being read."])
+bullets(["For the best result scan pages straight, black on white, at 300 dpi.",
+         "Handwriting and very faint print are read poorly. <b>Proofread important numbers</b> before relying on the text.",
+         "The searchable PDF can then be stamped, numbered, merged or redacted like any other PDF."])
+
+# ---------------------------------------------------------------- 11
+h1("11. A typical GMP workflow")
 steps(["<b>Stamp_Designer</b>: make (or import from a scan) your company's stamps once.",
        "<b>Stamp_Doc</b>: stamp the approved workbook with the <b>Master Copy</b> stamp and save it to a folder.",
        "<b>Sequences</b> (one workbook) or <b>Batch Sequences</b> (many): load the saved stamped PDFs, set each number range, and create the numbered copies.",
        "<b>Merge_Edit</b>, if needed: add a cover page, drop blank back pages (even pages), or join workbooks into one issue pack.",
+       "<b>Redact</b> confidential details and, for scanned records, run <b>OCR_Scan</b> so they can be searched.",
        "Distribute the final PDFs; choose <b>Non-printable</b> where printing must be controlled."])
 p("Stamping and numbering are separate steps. Numbers are added to the PDF you load, so the stamp already on it appears on every numbered set. "
   "If the numbered copies need a different stamp (for example Controlled Copy), stamp the original with that stamp first.")
 
 # ---------------------------------------------------------------- 10
-h1("10. Security and limits")
+h1("12. Security and limits")
 bullets(["<b>Printable copy</b> - no restrictions added.",
          "<b>Non-printable</b> - the PDF is saved with a permissions password that forbids printing and editing. Adobe Reader, Edge, Chrome and most viewers respect this; a few tools do not.",
          "<b>Owner password</b> - leave blank and e-Stamp creates a random one and shows it in the log. Keep it if you may need to unlock the file. Anyone can still open and read the PDF.",
          "<b>Screenshots</b> cannot be blocked inside a PDF file.",
+         "<b>Redaction is permanent</b> in the new file, so always keep the original. Check every redacted page before sharing.",
          "PDFs that need a password to open cannot be processed. Remove the password first."])
 
 # ---------------------------------------------------------------- 11
-h1("11. Troubleshooting")
+h1("13. Troubleshooting")
 table([["Problem", "What to do"],
        ["The program does not start", "Windows 7: install SP1 and the Universal C Runtime update. Source version: check Python 3.8 with tcl/tk is installed. Open <b>estamp_error.log</b> (next to the program) and send it to the developer."],
        ["A message box shows an error", "Read the message; details are also saved in <b>estamp_error.log</b>."],
@@ -234,18 +277,23 @@ table([["Problem", "What to do"],
        ["\"File exists\" question", "The output name is already used. Answer No and change the suffix or folder, or Yes to replace that output file."],
        ["\"Output file must be different\"", "The output would overwrite an original. Change the folder or name suffix."],
        ["\"Password protected\" error", "Remove the open-password from that PDF, then try again."],
+       ["Check Tesseract says it is not found", "Install Tesseract (section 10) and press Check again, or use Browse to select tesseract.exe. On Windows 7 try an older Tesseract 5 installer."],
+       ["OCR text has mistakes", "Re-scan at 300 dpi, straight, black on white, and choose the right Language. Handwriting is not read well. Proofread important numbers."],
+       ["Redact: Mark all finds nothing", "Scanned pages contain no text to search. Draw boxes instead, or run OCR_Scan first and then redact the searchable copy."],
+       ["Redact says the page renderer is missing", "Run <font name='Courier'>pip install pypdfium2</font> (the .exe already includes it)."],
        ["Antivirus or SmartScreen warns about the .exe", "Unsigned programs built by the developer can trigger this. Allow it if you trust the source."]], [55, 115])
 
 # ---------------------------------------------------------------- 12
-h1("12. Files and folders")
+h1("14. Files and folders")
 table([["Item", "Where"],
        ["Saved stamps", "<b>stamps</b> folder next to the program (one .json file per stamp). Copy it to move your stamps to another PC."],
        ["Stamp images", "<b>stamps\\images</b>"],
        ["Error log", "<b>estamp_error.log</b> next to the program"],
+       ["Settings", "<b>settings.json</b> next to the program remembers where Tesseract is and your OCR language."],
        ["Developer photo", "<b>assets\\developer.png</b>"],
        ["This manual", "<b>docs\\e-Stamp_User_Manual.pdf</b> (About tab > Open user manual)"]], [40, 130])
 
-h1("13. About")
+h1("15. About")
 p("e-Stamp %s" % eng.APP_VERSION)
 p("<i>%s</i>" % CAP)
 p("Released under the MIT licence. This is a prototype: please test with copies of your documents and report problems and ideas to the developer.")

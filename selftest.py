@@ -35,3 +35,21 @@ try:
 except ValueError as e:
     print("original protected:", e)
 print(tmp)
+
+# --- redaction check (needs pypdfium2) -------------------------------------
+try:
+    import estamp_extra as X
+    if X.have_renderer():
+        doc = X.open_pdfium(src)
+        hits = X.find_text_boxes(doc, "Workbook page 1")
+        out4 = os.path.join(tmp, "redacted.pdf")
+        X.redact_pdf(src, out4, hits)
+        txt = PdfReader(out4).pages[0].extract_text() or ""
+        print("redaction: word removed from page 1 ->", "Workbook" not in txt,
+              "| other pages keep text ->", "Workbook" in (PdfReader(out4).pages[2].extract_text() or ""))
+    else:
+        print("redaction: skipped (pip install pypdfium2)")
+    exe = X.find_tesseract()
+    print("OCR: Tesseract", "found at " + exe if exe else "not installed (only needed for OCR_Scan)")
+except Exception as e:
+    print("redaction/OCR check failed:", e)
