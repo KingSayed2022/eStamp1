@@ -460,20 +460,30 @@ def _check_paths(src, dst, overwrite):
     os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
 
 
+def _aes_available():
+    """pypdf can only use AES if the free 'cryptography' (or pycryptodome) library is installed."""
+    for mod in ("cryptography", "Crypto", "Cryptodome"):
+        try:
+            __import__(mod)
+            return True
+        except Exception:
+            pass
+    return False
+
+
 def apply_security(writer, security):
     """'non_printable' -> PDF permissions that forbid printing (viewer-enforced).
-    Returns the owner password used (or None)."""
+    Uses AES-256 when the 'cryptography' library is installed, otherwise the built-in RC4-128
+    (works everywhere, including Windows 7). Returns the owner password used (or None)."""
     if not security or security.get("mode") != "non_printable":
         return None
     from pypdf.constants import UserAccessPermissions as U
     owner = security.get("owner_password") or secrets.token_hex(8)
     perms = U.EXTRACT_TEXT_AND_GRAPHICS  # everything else (print, edit, copy) denied
-    try:
-        writer.encrypt(user_password="", owner_password=owner,
-                       permissions_flag=perms, algorithm="AES-256")
-    except Exception:  # AES needs an extra library; fall back to built-in RC4
-        writer.encrypt(user_password="", owner_password=owner,
-                       permissions_flag=perms, algorithm="RC4-128")
+    # Decide first: a failed AES attempt leaves the writer half-encrypted, so it cannot be retried.
+    algorithm = "AES-256" if _aes_available() else "RC4-128"
+    writer.encrypt(user_password="", owner_password=owner,
+                   permissions_flag=perms, algorithm=algorithm)
     return owner
 
 
